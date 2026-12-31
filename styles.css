@@ -891,3 +891,35 @@ body {
   font-weight: 700;
   white-space: nowrap;
 }
+
+/* ---------- 轻巧「添加到桌面」提示条 ---------- */
+.install-bar {
+  margin: 0 14px 4px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(232, 168, 73, 0.11);
+  border: 1px solid rgba(232, 168, 73, 0.28);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.install-bar span {
+  flex: 1;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ebd9bf;
+  line-height: 1.35;
+}
+
+.install-x {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0;
+}

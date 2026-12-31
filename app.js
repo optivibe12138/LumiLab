@@ -1013,6 +1013,51 @@
     window.addEventListener("resize", () => { resizeViewportCanvas(); renderFrame(); });
   }
 
+  function setupInstallBanner() {
+    const bar = document.getElementById("install-bar");
+    const txt = document.getElementById("install-text");
+    const btn = document.getElementById("btn-install-pwa");
+    const cls = document.getElementById("btn-dismiss-install");
+    if (!bar) return;
+
+    const isStandalone = window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
+    const dismissed = (() => { try { return localStorage.getItem("lumilab_install_dismissed") === "1"; } catch { return false; } })();
+    if (isStandalone || dismissed) return;
+
+    let deferredPrompt = null;
+    const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+    if (isIos) {
+      txt.textContent = "点底部分享按钮 →「添加到主屏幕」，即可全屏测试";
+      bar.hidden = false;
+    }
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      txt.textContent = "可安装 LumiLab 到桌面，像原生相机一样打开";
+      btn.hidden = false;
+      bar.hidden = false;
+    });
+
+    btn?.addEventListener("click", async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice.catch(() => {});
+      deferredPrompt = null;
+      bar.hidden = true;
+    });
+
+    cls?.addEventListener("click", () => {
+      bar.hidden = true;
+      try { localStorage.setItem("lumilab_install_dismissed", "1"); } catch {}
+    });
+
+    window.addEventListener("appinstalled", () => {
+      bar.hidden = true;
+      showToast("已安装到主屏幕");
+    });
+  }
+
   function init() {
     demoCanvas = buildDemoCanvas(0);
     glRenderer = E.createRenderer(canvas);
@@ -1025,6 +1070,7 @@
     updateRollBar();
     refreshLightboxCount();
     bindEvents();
+    setupInstallBanner();
     resizeViewportCanvas();
     renderFrame();
     startLoop();

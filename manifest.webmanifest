@@ -1,5 +1,6 @@
 {
-  "name": "LumiLab · 胶片暗房测试台",
+  "id": "./",
+  "name": "LumiLab",
   "short_name": "LumiLab",
   "description": "WebGL 实时胶片滤镜相机与非破坏性暗房测试台",
   "start_url": "./",
@@ -7,5 +8,25 @@
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#0d0b0a",
-  "theme_color": "#0d0b0a"
+  "theme_color": "#0d0b0a",
+  "icons": [
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
 }
