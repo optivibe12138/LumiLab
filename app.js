@@ -384,38 +384,85 @@
       showToast("当前环境不支持实时相机（请用 HTTPS 或点「原画拍照」）");
       return;
     }
-    stopCamera();
+    const prevFacing = facing;
     facing = nextFacing;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: facing },
-          width: { ideal: 1920 },
-          height: { ideal: 1440 },
-        },
-        audio: false,
-      });
-      video.srcObject = stream;
-      await video.play();
-
-      // Android Chrome 支持 ImageCapture.takePhoto() 拉取传感器更高静态分辨率
-      const track = stream.getVideoTracks()[0];
-      if (track && "ImageCapture" in window) {
-        try { imageCapture = new window.ImageCapture(track); } catch { imageCapture = null; }
+    // 在用户点击手势内立刻发起 getUserMedia，并做三级参数降级兼容 iOS 主屏幕 PWA
+    const attempts = [
+      { video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false },
+      { video: { facingMode: facing }, audio: false },
+      { video: true, audio: false },
+    ];
+    let gotStream = null;
+    let lastErr = null;
+    for (let i = 0; i < attempts.length; i++) {
+      try {
+        gotStream = await navigator.mediaDevices.getUserMedia(attempts[i]);
+        break;
+      } catch (err) {
+        lastErr = err;
+        const name = (err && err.name) || "";
+        // 权限明确被拒绝时不再无谓重试，直接提示用户
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") break;
       }
-
-      sourceKind = "camera";
-      document.getElementById("source-pill-bar").hidden = true;
-      document.getElementById("edit-floating-bar").hidden = true;
-      document.getElementById("hint-line").textContent = imageCapture
-        ? "已开启高画质双轨直拍 · 快门自动抓取高像素静帧"
-        : "实时滤镜取景已开启 · 想拿 12MP 满血 HDR 可点上方/选相册导入";
-      resizeViewportCanvas();
-      renderFrame();
-      showToast(facing === "user" ? "已切前置镜头" : "已开启后置主摄");
-    } catch (err) {
-      showToast("未获取相机权限，可直接用「原画拍照」或「选相册」");
     }
+
+    if (!gotStream) {
+      facing = prevFacing;
+      const name = (lastErr && lastErr.name) || "UnknownError";
+      const hint = document.getElementById("hint-line");
+      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        const isStandalone = window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
+        const msg = isStandalone
+          ? "主屏幕模式相机权限未开启：请检查手机设置→Safari/应用相机权限设为「允许」，或先用「原画拍照」"
+          : "未获取相机权限：请在浏览器地址栏允许相机，或直接点「原画拍照」";
+        showToast("相机权限被拒绝（可在设置中打开）");
+        if (hint) hint.textContent = msg;
+      } else if (name === "NotReadableError" || name === "TrackStartError") {
+        showToast("相机正被其他应用占用，请关闭后台相机后重试");
+        if (hint) hint.textContent = "相机正被其他应用占用（如微信/系统相机）";
+      } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+        showToast("未检测到可用摄像头，请用「原画拍照」或「选相册」");
+      } else {
+        showToast(`相机启动失败（${name}）`);
+        if (hint) hint.textContent = `相机错误：${name} ${(lastErr && lastErr.message) || ""}`;
+      }
+      return;
+    }
+
+    stopCamera();
+    stream = gotStream;
+    video.setAttribute("playsinline", "");
+    video.setAttribute("webkit-playsinline", "");
+    video.muted = true;
+    video.srcObject = stream;
+    try {
+      await video.play();
+    } catch {
+      await new Promise((res) => {
+        const done = () => res();
+        video.addEventListener("loadedmetadata", done, { once: true });
+        setTimeout(done, 800);
+      });
+      video.play().catch(() => {});
+    }
+
+    // Android Chrome 支持 ImageCapture.takePhoto() 拉取传感器更高静态分辨率
+    const track = stream.getVideoTracks()[0];
+    if (track && "ImageCapture" in window) {
+      try { imageCapture = new window.ImageCapture(track); } catch { imageCapture = null; }
+    }
+
+    sourceKind = "camera";
+    document.getElementById("source-pill-bar").hidden = true;
+    document.getElementById("edit-floating-bar").hidden = true;
+    const settings = track && track.getSettings ? track.getSettings() : {};
+    const resTxt = settings.width && settings.height ? ` (${settings.width}×${settings.height})` : "";
+    document.getElementById("hint-line").textContent = imageCapture
+      ? `双轨高清直拍已开启${resTxt} · 快门抓取高像素静帧`
+      : `实时滤镜取景已开启${resTxt} · 夜景/逆光推荐「原画拍照」`;
+    resizeViewportCanvas();
+    renderFrame();
+    showToast(facing === "user" ? "已切前置镜头" : "已开启后置主摄");
   }
 
   function loadImageFromBlob(blob, createdAt = Date.now(), existingId = null) {

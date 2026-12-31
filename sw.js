@@ -1,10 +1,10 @@
-const CACHE_NAME = "lumilab-v3";
+const CACHE_NAME = "lumilab-v4";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=3",
-  "./film-engine.js?v=3",
-  "./app.js?v=3",
+  "./styles.css?v=4",
+  "./film-engine.js?v=4",
+  "./app.js?v=4",
   "./manifest.webmanifest",
   "./assets/icon-192.png",
   "./assets/icon-512.png",

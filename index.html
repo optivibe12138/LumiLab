@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" href="assets/icon-192.png" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>LumiLab · 胶片暗房测试台</title>
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
 </head>
 <body>
   <div class="app" id="app">
@@ -60,7 +60,7 @@
     <main class="stage" id="stage">
       <div class="frame-shell" id="frame-shell" data-ratio="3:4">
         <canvas id="gl-canvas" class="gl-canvas"></canvas>
-        <video id="cam-video" playsinline muted autoplay hidden></video>
+        <video id="cam-video" class="cam-video" playsinline webkit-playsinline muted autoplay></video>
         <div class="grid-overlay" id="grid-overlay" hidden></div>
         <div class="date-preview" id="date-preview" hidden>'27 01 01</div>
         <div class="shutter-flash" id="shutter-flash"></div>
@@ -215,8 +215,8 @@
   <!-- 轻量 Toast -->
   <div class="toast" id="toast" hidden></div>
 
-  <script src="film-engine.js?v=3"></script>
-  <script src="app.js?v=3"></script>
+  <script src="film-engine.js?v=4"></script>
+  <script src="app.js?v=4"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
