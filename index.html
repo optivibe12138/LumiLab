@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0b0a" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LumiLab" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <title>LumiLab · 胶片暗房测试台</title>
+  <link rel="stylesheet" href="styles.css?v=2" />
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- 顶部机械控制栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">LUMI<em>LAB</em></span>
+      </div>
+      <div class="mode-seg" id="mode-seg">
+        <button type="button" class="active" data-mode="instant">直拍</button>
+        <button type="button" data-mode="roll">胶卷</button>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="top-pill" id="btn-ratio" title="切换画幅比例">3:4</button>
+        <button type="button" class="top-pill" id="btn-grid" title="构图九宫格">井</button>
+        <button type="button" class="top-pill" id="btn-open-lightbox" title="打开灯箱">
+          <span>灯箱</span><em class="roll-badge" id="lightbox-count">0</em>
+        </button>
+      </div>
+    </header>
+
+    <!-- 胶卷模式计数条 -->
+    <div class="roll-bar" id="roll-bar" hidden>
+      <div class="roll-info">
+        <span class="roll-led"></span>
+        <strong id="roll-stock-name">Golden 400</strong>
+        <span class="roll-rem">余 <b id="roll-remaining">27</b> / <span id="roll-size">27</span></span>
+      </div>
+      <div class="roll-bar-actions">
+        <button type="button" class="mini-btn" id="btn-roll-size">27张</button>
+        <button type="button" class="mini-btn is-amber" id="btn-develop-roll">送去冲洗</button>
+      </div>
+    </div>
+
+    <!-- 中央取景 / 暗房编辑舞台 -->
+    <main class="stage" id="stage">
+      <div class="frame-shell" id="frame-shell" data-ratio="3:4">
+        <canvas id="gl-canvas" class="gl-canvas"></canvas>
+        <video id="cam-video" playsinline muted autoplay hidden></video>
+        <div class="grid-overlay" id="grid-overlay" hidden></div>
+        <div class="date-preview" id="date-preview" hidden>'27 01 01</div>
+        <div class="shutter-flash" id="shutter-flash"></div>
+        <div class="compare-badge" id="compare-badge" hidden>原图对比</div>
+        <div class="stock-toast" id="stock-toast" hidden></div>
+
+        <!-- 尚未启动相机/选图时的精致启动引导（背景为内置光影测试片，可立刻体验 12 卷滤镜！） -->
+        <div class="source-pill-bar" id="source-pill-bar">
+          <button type="button" class="src-btn is-primary" id="btn-start-cam">开启相机</button>
+          <button type="button" class="src-btn" id="btn-native-cam">原画拍照</button>
+          <button type="button" class="src-btn" id="btn-pick-file">选相册</button>
+          <button type="button" class="src-btn" id="btn-demo-scene" title="切换测试样片">换样片</button>
+        </div>
+
+        <!-- 编辑模式提示浮标 -->
+        <div class="edit-floating-bar" id="edit-floating-bar" hidden>
+          <button type="button" class="ef-btn" id="btn-exit-edit">‹ 返回取景</button>
+          <button type="button" class="ef-btn" id="btn-compare-hold">按住看原图</button>
+          <button type="button" class="ef-btn is-amber" id="btn-export-sheet">导出成片</button>
+        </div>
+      </div>
+
+      <!-- 扫描仪 / 相纸快速条 + 精修拨盘开关 -->
+      <div class="sub-strip">
+        <div class="scanner-seg" id="scanner-seg"></div>
+        <button type="button" class="dial-toggle" id="btn-toggle-dial">暗房精修 ▾</button>
+      </div>
+    </main>
+
+    <!-- 可展开：Lumi 400 风格统一机械拨盘 -->
+    <section class="dial-panel" id="dial-panel" hidden>
+      <div class="param-chips" id="param-chips"></div>
+      <div class="dial-row">
+        <span class="dial-label" id="dial-label">曝光 EV</span>
+        <div class="dial-val-wrap">
+          <strong id="dial-val">0.00</strong>
+          <button type="button" class="dial-reset" id="btn-dial-reset" title="归零">↺</button>
+        </div>
+      </div>
+      <div class="dial-slider-wrap">
+        <input type="range" id="dial-range" min="-1" max="1" step="0.01" value="0" />
+        <div class="dial-ticks" aria-hidden="true"></div>
+      </div>
+      <div class="dial-extras">
+        <button type="button" class="tiny-chip" id="btn-toggle-date">日期戳：关</button>
+        <button type="button" class="tiny-chip" id="btn-cycle-frame">相框：无</button>
+        <button type="button" class="tiny-chip" id="btn-recipe-code">配方码</button>
+        <button type="button" class="tiny-chip" id="btn-reset-all">重置配方</button>
+      </div>
+    </section>
+
+    <!-- 底部：12 卷胶片条 + 快门底座 -->
+    <footer class="controls">
+      <div class="stock-strip" id="stock-strip"></div>
+
+      <div class="shutter-dock">
+        <button type="button" class="dock-btn" id="btn-album-dock" title="选相册原图">
+          <span class="dock-ico">▣</span>
+          <small>相册</small>
+        </button>
+
+        <button type="button" class="shutter-btn" id="btn-shutter" aria-label="拍摄">
+          <span class="shutter-ring">
+            <span class="shutter-core"></span>
+          </span>
+        </button>
+
+        <button type="button" class="dock-btn" id="btn-flip-cam" title="切换前后摄 / 原画拍照">
+          <span class="dock-ico" id="flip-ico">↻</span>
+          <small id="flip-lbl">镜头</small>
+        </button>
+      </div>
+      <p class="hint-line" id="hint-line">内置光影测试片可直接切换 12 卷滤镜 · 手机 HTTPS 可开启实时相机</p>
+    </footer>
+  </div>
+
+  <!-- 隐藏文件选择器 -->
+  <input type="file" id="input-album" accept="image/*" hidden />
+  <input type="file" id="input-native-cam" accept="image/*" capture="environment" hidden />
+
+  <!-- 灯箱 / 联系表抽屉 -->
+  <div class="modal" id="modal-lightbox" hidden>
+    <div class="sheet sheet-lg">
+      <div class="sheet-head">
+        <div>
+          <h3>暗房灯箱</h3>
+          <small id="lb-subtitle">非破坏性保存 · 随时重调原图与配方</small>
+        </div>
+        <button type="button" class="sheet-x" data-close="modal-lightbox">×</button>
+      </div>
+      <div class="lb-toolbar">
+        <button type="button" class="mini-btn is-amber" id="btn-contact-sheet">导出联系表</button>
+        <button type="button" class="mini-btn is-danger" id="btn-clear-lb">清空灯箱</button>
+      </div>
+      <div class="lb-grid" id="lb-grid"></div>
+      <p class="lb-empty" id="lb-empty" hidden>灯箱还是空的，拍一张或从相册导入试试。</p>
+    </div>
+  </div>
+
+  <!-- 导出弹层 -->
+  <div class="modal" id="modal-export" hidden>
+    <div class="sheet">
+      <div class="sheet-head">
+        <div>
+          <h3>冲印导出</h3>
+          <small id="exp-meta">--</small>
+        </div>
+        <button type="button" class="sheet-x" data-close="modal-export">×</button>
+      </div>
+      <div class="exp-preview-wrap">
+        <img id="exp-img" alt="成片预览" />
+      </div>
+      <div class="exp-opts">
+        <button type="button" class="mini-btn active" data-fmt="jpeg">高清 JPG</button>
+        <button type="button" class="mini-btn" data-fmt="png">无损 PNG</button>
+      </div>
+      <div class="exp-actions">
+        <button type="button" class="src-btn is-primary" id="btn-share-save">保存 / 分享到相册</button>
+        <button type="button" class="src-btn" id="btn-download-file">下载文件</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 配方码弹层 -->
+  <div class="modal" id="modal-recipe" hidden>
+    <div class="sheet">
+      <div class="sheet-head">
+        <div>
+          <h3>胶片配方码</h3>
+          <small>在手机与电脑之间复制同步同一组调色参数</small>
+        </div>
+        <button type="button" class="sheet-x" data-close="modal-recipe">×</button>
+      </div>
+      <textarea id="recipe-textarea" rows="6" spellcheck="false"></textarea>
+      <div class="exp-actions">
+        <button type="button" class="src-btn is-primary" id="btn-copy-recipe">复制配方码</button>
+        <button type="button" class="src-btn" id="btn-apply-recipe">应用此配方</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 暗房冲洗等待动画 -->
+  <div class="develop-overlay" id="develop-overlay" hidden>
+    <div class="dev-red-glow"></div>
+    <div class="dev-card">
+      <div class="dev-spinner"></div>
+      <strong id="dev-title">暗房显影中…</strong>
+      <small id="dev-sub">负片显影 → 放大印相 → 扫描入灯箱</small>
+    </div>
+  </div>
+
+  <!-- 轻量 Toast -->
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="film-engine.js?v=2"></script>
+  <script src="app.js?v=2"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+    }
+  </script>
+</body>
+</html>
