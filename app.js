@@ -409,22 +409,31 @@
     if (!gotStream) {
       facing = prevFacing;
       const name = (lastErr && lastErr.name) || "UnknownError";
+      const detail = (lastErr && lastErr.message) ? ` (${lastErr.message})` : "";
+      let permState = "unknown";
+      try {
+        if (navigator.permissions && navigator.permissions.query) {
+          const ps = await navigator.permissions.query({ name: "camera" });
+          permState = ps.state;
+        }
+      } catch {}
+      const isWebView = /; wv\)|Version\/\d+\.\d+/i.test(navigator.userAgent);
       const hint = document.getElementById("hint-line");
       if (name === "NotAllowedError" || name === "PermissionDeniedError") {
         const isStandalone = window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
         const msg = isStandalone
-          ? "主屏幕模式相机权限未开启：请检查手机设置→Safari/应用相机权限设为「允许」，或先用「原画拍照」"
-          : "未获取相机权限：请在浏览器地址栏允许相机，或直接点「原画拍照」";
-        showToast("相机权限被拒绝（可在设置中打开）");
+          ? `拒绝详情：[${name}${detail}] 权限=${permState} ${isWebView ? "WebView容器" : "独立模式"} · 可用「原画拍照」或改用 Chrome 打开重装桌面图标`
+          : `未获取相机权限：[${name}${detail}] 权限=${permState} · 请在地址栏允许相机`;
+        showToast(`相机被拒绝：${permState}（点底部看详情）`);
         if (hint) hint.textContent = msg;
       } else if (name === "NotReadableError" || name === "TrackStartError") {
         showToast("相机正被其他应用占用，请关闭后台相机后重试");
-        if (hint) hint.textContent = "相机正被其他应用占用（如微信/系统相机）";
+        if (hint) hint.textContent = `相机正被占用：[${name}${detail}]`;
       } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
         showToast("未检测到可用摄像头，请用「原画拍照」或「选相册」");
       } else {
         showToast(`相机启动失败（${name}）`);
-        if (hint) hint.textContent = `相机错误：${name} ${(lastErr && lastErr.message) || ""}`;
+        if (hint) hint.textContent = `相机错误：[${name}${detail}] 权限=${permState}`;
       }
       return;
     }
