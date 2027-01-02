@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" href="assets/icon-192.png" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>LumiLab · 胶片暗房测试台</title>
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
 </head>
 <body>
   <div class="app" id="app">
@@ -28,7 +28,7 @@
         <button type="button" data-mode="roll">胶卷</button>
       </div>
       <div class="top-actions">
-        <button type="button" class="top-pill" id="btn-ratio" title="切换画幅比例">3:4</button>
+        <button type="button" class="top-pill" id="btn-ratio" title="切换画幅比例">原画幅</button>
         <button type="button" class="top-pill" id="btn-grid" title="构图九宫格">井</button>
         <button type="button" class="top-pill" id="btn-open-lightbox" title="打开灯箱">
           <span>灯箱</span><em class="roll-badge" id="lightbox-count">0</em>
@@ -215,8 +215,8 @@
   <!-- 轻量 Toast -->
   <div class="toast" id="toast" hidden></div>
 
-  <script src="film-engine.js?v=5"></script>
-  <script src="app.js?v=5"></script>
+  <script src="film-engine.js?v=6"></script>
+  <script src="app.js?v=6"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));

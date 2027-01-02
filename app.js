@@ -9,7 +9,8 @@
   "use strict";
 
   const E = window.LumiFilmEngine;
-  const RATIOS = ["3:4", "4:3", "1:1", "2:3", "16:9"];
+  const RATIOS = ["auto", "3:4", "4:3", "1:1", "2:3", "16:9"];
+  const RATIO_LABEL = { auto: "原画幅", "3:4": "3:4", "4:3": "4:3", "1:1": "1:1", "2:3": "2:3", "16:9": "16:9" };
   const ROLL_SIZES = [12, 24, 27];
   const FRAME_MODES = [
     { id: "none", label: "无" },
@@ -23,9 +24,9 @@
     { key: "highlights", label: "高光", min: -1, max: 1, step: 0.05, def: 0 },
     { key: "shadows", label: "暗部", min: -1, max: 1, step: 0.05, def: 0 },
     { key: "intensity", label: "浓淡", min: 0, max: 1, step: 0.02, def: 1 },
-    { key: "grain", label: "颗粒", min: 0, max: 1.2, step: 0.03, def: 0.35 },
-    { key: "halation", label: "辉光", min: 0, max: 1.4, step: 0.04, def: 0.35 },
-    { key: "vignette", label: "暗角", min: 0, max: 1, step: 0.03, def: 0.18 },
+    { key: "grain", label: "颗粒", min: 0, max: 1.2, step: 0.03, def: 0.2 },
+    { key: "halation", label: "辉光", min: 0, max: 1.4, step: 0.04, def: 0.18 },
+    { key: "vignette", label: "暗角", min: 0, max: 1, step: 0.03, def: 0.12 },
     { key: "fade", label: "褪黑", min: 0, max: 1, step: 0.03, def: 0 },
   ];
 
@@ -310,8 +311,20 @@
     return c;
   }
 
+  function getCurrentSourceSize() {
+    if (sourceKind === "camera" && stream && video.readyState >= 2) {
+      return { w: video.videoWidth || 1280, h: video.videoHeight || 960 };
+    }
+    if (sourceKind === "image" && editImg) {
+      return { w: editImg.width || editImg.naturalWidth || 960, h: editImg.height || editImg.naturalHeight || 1280 };
+    }
+    if (demoCanvas) return { w: demoCanvas.width, h: demoCanvas.height };
+    return { w: 3, h: 4 };
+  }
+
   function resizeViewportCanvas() {
-    const ratio = E.ratioValue(recipe.ratio);
+    const src = getCurrentSourceSize();
+    const ratio = E.ratioValue(recipe.ratio, src.w, src.h);
     const rect = frameShell.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
@@ -349,7 +362,7 @@
         seed: (Date.now() % 10000) / 100,
       });
     } else if (sourceKind === "image" && editImg) {
-      glRenderer.render(editImg, editImg.naturalWidth || editImg.width, editImg.naturalHeight || editImg.height, activeRecipe, {
+      glRenderer.render(editImg, editImg.width || editImg.naturalWidth, editImg.height || editImg.naturalHeight, activeRecipe, {
         flipX: false,
         seed: 2.3,
       });
@@ -474,28 +487,62 @@
     showToast(facing === "user" ? "已切前置镜头" : "已开启后置主摄");
   }
 
-  function loadImageFromBlob(blob, createdAt = Date.now(), existingId = null) {
-    return new Promise((resolve, reject) => {
+  /* 彻底解决安卓/iPhone 手机拍照 EXIF 旋转导致 WebGL 横竖颠倒（90° 侧躺）的 Bug */
+  async function decodeUprightCanvas(blob, maxEdge = 4096) {
+    let source = null;
+    let sw = 0;
+    let sh = 0;
+    try {
+      if ("createImageBitmap" in window) {
+        source = await createImageBitmap(blob, { imageOrientation: "from-image" });
+        sw = source.width;
+        sh = source.height;
+      }
+    } catch {
+      source = null;
+    }
+    if (!source) {
       const url = URL.createObjectURL(blob);
-      const img = new Image();
-      img.onload = () => {
+      try {
+        source = await new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = reject;
+          im.src = url;
+        });
+        sw = source.naturalWidth || source.width;
+        sh = source.naturalHeight || source.height;
+      } finally {
         URL.revokeObjectURL(url);
-        stopCamera();
-        editImg = img;
-        editBlob = blob;
-        editFrameId = existingId;
-        editCreatedAt = createdAt;
-        sourceKind = "image";
-        document.getElementById("source-pill-bar").hidden = true;
-        document.getElementById("edit-floating-bar").hidden = false;
-        document.getElementById("hint-line").textContent = `原图 ${img.naturalWidth}×${img.naturalHeight} · 非破坏性编辑，随时重调`;
-        resizeViewportCanvas();
-        renderFrame();
-        resolve(img);
-      };
-      img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
-      img.src = url;
-    });
+      }
+    }
+
+    // 烘焙成正向像素画布，确保 WebGL texImage2D 永远读取正确方向（零侧躺！）
+    const scale = Math.max(sw, sh) > maxEdge ? maxEdge / Math.max(sw, sh) : 1;
+    const out = document.createElement("canvas");
+    out.width = Math.max(1, Math.round(sw * scale));
+    out.height = Math.max(1, Math.round(sh * scale));
+    const ctx = out.getContext("2d");
+    ctx.drawImage(source, 0, 0, out.width, out.height);
+    if (source && typeof source.close === "function") try { source.close(); } catch {}
+    return out;
+  }
+
+  async function loadImageFromBlob(blob, createdAt = Date.now(), existingId = null) {
+    const upright = await decodeUprightCanvas(blob, 4096);
+    stopCamera();
+    editImg = upright;
+    editBlob = blob;
+    editFrameId = existingId;
+    editCreatedAt = createdAt;
+    sourceKind = "image";
+    document.getElementById("source-pill-bar").hidden = true;
+    document.getElementById("edit-floating-bar").hidden = false;
+    document.getElementById("btn-ratio").textContent = RATIO_LABEL[recipe.ratio] || recipe.ratio;
+    document.getElementById("hint-line").textContent = `原图 ${upright.width}×${upright.height} · 已自动校正方向 · 非破坏性编辑`;
+    resizeViewportCanvas();
+    renderFrame();
+    return upright;
   }
 
   async function canvasToBlob(c, fmt = "jpeg") {
@@ -521,19 +568,13 @@
     let flipX = false;
 
     if (sourceKind === "camera" && stream) {
-      // Android 优先 takePhoto() 拿满血高像素底片
+      // Android 优先 takePhoto() 拿满血高像素底片（并经 decodeUprightCanvas 自动校正 EXIF 方向！）
       if (imageCapture && typeof imageCapture.takePhoto === "function") {
         try {
           origBlob = await imageCapture.takePhoto();
-          const tmpUrl = URL.createObjectURL(origBlob);
-          srcEl = await new Promise((res, rej) => {
-            const im = new Image();
-            im.onload = () => { URL.revokeObjectURL(tmpUrl); res(im); };
-            im.onerror = rej;
-            im.src = tmpUrl;
-          });
-          sw = srcEl.naturalWidth;
-          sh = srcEl.naturalHeight;
+          srcEl = await decodeUprightCanvas(origBlob, 4096);
+          sw = srcEl.width;
+          sh = srcEl.height;
         } catch {}
       }
       if (!srcEl) {
@@ -554,8 +595,8 @@
       flipX = false;
     } else if (sourceKind === "image" && editImg) {
       srcEl = editImg;
-      sw = editImg.naturalWidth;
-      sh = editImg.naturalHeight;
+      sw = editImg.width || editImg.naturalWidth;
+      sh = editImg.height || editImg.naturalHeight;
       origBlob = editBlob;
     } else {
       srcEl = demoCanvas;
@@ -602,27 +643,19 @@
     updateRollBar();
 
     for (const f of batch) {
-      const url = URL.createObjectURL(f.originalBlob);
       try {
-        const img = await new Promise((res, rej) => {
-          const im = new Image();
-          im.onload = () => res(im);
-          im.onerror = rej;
-          im.src = url;
-        });
-        const thumb = await makeThumbDataUrl(img, img.naturalWidth, img.naturalHeight, f.recipe);
+        const upright = await decodeUprightCanvas(f.originalBlob, 4096);
+        const thumb = await makeThumbDataUrl(upright, upright.width, upright.height, f.recipe);
         await dbPut({
           id: f.id,
           createdAt: f.createdAt,
           originalBlob: f.originalBlob,
           recipe: f.recipe,
           thumb,
-          sw: img.naturalWidth,
-          sh: img.naturalHeight,
+          sw: upright.width,
+          sh: upright.height,
         });
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+      } catch {}
     }
 
     await new Promise((r) => setTimeout(r, 900));
@@ -651,7 +684,7 @@
     let sh = demoCanvas.height;
     let ts = Date.now();
     if (sourceKind === "image" && editImg) {
-      srcEl = editImg; sw = editImg.naturalWidth; sh = editImg.naturalHeight; ts = editCreatedAt;
+      srcEl = editImg; sw = editImg.width || editImg.naturalWidth; sh = editImg.height || editImg.naturalHeight; ts = editCreatedAt;
     } else if (sourceKind === "camera" && stream && video.readyState >= 2) {
       srcEl = video; sw = video.videoWidth; sh = video.videoHeight;
     }
@@ -857,7 +890,7 @@
     document.getElementById("btn-ratio").addEventListener("click", (e) => {
       const i = RATIOS.indexOf(recipe.ratio);
       recipe.ratio = RATIOS[(i + 1) % RATIOS.length];
-      e.currentTarget.textContent = recipe.ratio;
+      e.currentTarget.textContent = RATIO_LABEL[recipe.ratio] || recipe.ratio;
       resizeViewportCanvas();
       renderFrame();
     });
@@ -950,8 +983,10 @@
 
     document.getElementById("btn-export-sheet").addEventListener("click", async () => {
       if (editFrameId) {
-        const thumb = await makeThumbDataUrl(editImg, editImg.naturalWidth, editImg.naturalHeight, recipe);
-        await dbPut({ id: editFrameId, createdAt: editCreatedAt, originalBlob: editBlob, recipe: { ...recipe }, thumb, sw: editImg.naturalWidth, sh: editImg.naturalHeight });
+        const ew = editImg.width || editImg.naturalWidth;
+        const eh = editImg.height || editImg.naturalHeight;
+        const thumb = await makeThumbDataUrl(editImg, ew, eh, recipe);
+        await dbPut({ id: editFrameId, createdAt: editCreatedAt, originalBlob: editBlob, recipe: { ...recipe }, thumb, sw: ew, sh: eh });
       }
       await reExportFromModal();
     });
@@ -984,7 +1019,7 @@
       renderStocks();
       renderScanners();
       syncDial();
-      document.getElementById("btn-ratio").textContent = recipe.ratio;
+      document.getElementById("btn-ratio").textContent = RATIO_LABEL[recipe.ratio] || recipe.ratio;
       document.getElementById("modal-lightbox").hidden = true;
       await loadImageFromBlob(hit.originalBlob, hit.createdAt, hit.id);
       showToast("已载入原图底片，可无损重调配方");
@@ -1037,7 +1072,7 @@
         const parsed = JSON.parse(document.getElementById("recipe-textarea").value);
         recipe = { ...E.DEFAULT_RECIPE, ...parsed };
         renderStocks(); renderScanners(); syncDial();
-        document.getElementById("btn-ratio").textContent = recipe.ratio;
+        document.getElementById("btn-ratio").textContent = RATIO_LABEL[recipe.ratio] || recipe.ratio;
         resizeViewportCanvas();
         renderFrame();
         document.getElementById("modal-recipe").hidden = true;
@@ -1123,6 +1158,7 @@
     renderStocks();
     renderScanners();
     renderParamChips();
+    document.getElementById("btn-ratio").textContent = RATIO_LABEL[recipe.ratio] || recipe.ratio;
     updateRollBar();
     refreshLightboxCount();
     bindEvents();

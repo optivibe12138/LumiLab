@@ -1,15 +1,16 @@
 /* ==========================================================
-   LumiLab · WebGL2 物理灵感胶片模拟引擎
-   灵感参考：andreavolpato/spektrafilm 物理链路（负片乳剂 → 层间效应 →
-   放大机印相 → 密度颗粒 & 高光红边 Halation → 扫描仪输出）
-   注：为手机端 60fps 与零依赖独立实现，使用 WebGL2 线性光 / 半浮点着色器
-   实现可实时调参的高精度胶片特性矩阵与 H&D 特征曲线，无 GPL 代码复用。
+   LumiLab · WebGL2 物理灵感胶片模拟引擎 v6
+   核心修复：
+   1. 修复线性空间抬黑位（toe）与线性叠加 shadowTint 导致的“发灰发黄脏雾”问题
+   2. 改为「线性光处理曝光/白平衡/真实高光 Halation → 感知空间胶片 S 曲线与色彩分离」
+   3. 12 卷胶片重新精细标定：保住通透黑位、干净高光滚落、柔和肤色与自然颗粒
+   4. 新增 ratio: "auto"（原画幅），避免横向照片被裁成竖向
    ========================================================== */
 
 window.LumiFilmEngine = (function () {
   "use strict";
 
-  /* 12 卷经典胶片特性参数（基于真实感光曲线与色偏趋势独立标定） */
+  /* 12 卷重新精细标定的经典胶片特性参数（所有 tint/toe 均为感知空间轻柔量） */
   const STOCKS = [
     {
       id: "golden400",
@@ -17,26 +18,25 @@ window.LumiFilmEngine = (function () {
       cn: "暖金日光",
       badge: "400",
       accent: "#e8a849",
-      desc: "琥珀金高光 · 柔润暗部 · 万能日常",
+      desc: "通透黑位 · 暖金高光 · 柯达日光感",
       isMono: false,
-      exposure: 0.08,
-      temp: 0.14,
-      tint: 0.02,
-      contrast: 1.06,
-      toe: 0.035,
-      shoulder: 0.94,
-      sat: 1.08,
-      // 3x3 行优先色彩串扰矩阵（模拟染料吸收与层间 DIR 效应）
+      exposure: 0.04,
+      temp: 0.08,
+      tint: 0.01,
+      contrast: 0.14,
+      toe: 0.008,
+      shoulder: 0.96,
+      sat: 1.07,
       matrix: [
-        1.06, -0.04, -0.02,
+        1.05, -0.03, -0.02,
         0.01,  1.01, -0.02,
-       -0.05,  0.02,  0.94,
+       -0.03,  0.01,  0.96,
       ],
-      shadowTint: [0.02, 0.01, -0.015],
-      highlightTint: [0.045, 0.025, -0.035],
-      grainMul: 1.0,
-      halationMul: 0.75,
-      halationColor: [1.0, 0.36, 0.14],
+      shadowTint: [0.004, 0.004, 0.006],
+      highlightTint: [0.032, 0.016, -0.022],
+      grainMul: 0.95,
+      halationMul: 0.65,
+      halationColor: [1.0, 0.34, 0.14],
     },
     {
       id: "portra400",
@@ -44,24 +44,24 @@ window.LumiFilmEngine = (function () {
       cn: "奶油人像",
       badge: "400",
       accent: "#e8b498",
-      desc: "柔美肤色 · 宽容高光 · 浅青阴影",
+      desc: "柔美肤色 · 宽容高光 · 干净微暖",
       isMono: false,
-      exposure: 0.12,
-      temp: 0.06,
-      tint: 0.04,
-      contrast: 0.94,
-      toe: 0.048,
+      exposure: 0.08,
+      temp: 0.04,
+      tint: 0.02,
+      contrast: -0.04,
+      toe: 0.016,
       shoulder: 0.97,
-      sat: 0.92,
+      sat: 0.96,
       matrix: [
         1.02,  0.01, -0.02,
-        0.02,  0.99, -0.01,
-       -0.02,  0.04,  0.98,
+        0.01,  1.0,  -0.01,
+       -0.01,  0.02,  0.99,
       ],
-      shadowTint: [-0.01, 0.012, 0.018],
-      highlightTint: [0.03, 0.018, -0.008],
-      grainMul: 0.72,
-      halationMul: 0.55,
+      shadowTint: [-0.006, 0.008, 0.014],
+      highlightTint: [0.024, 0.012, -0.008],
+      grainMul: 0.65,
+      halationMul: 0.45,
       halationColor: [1.0, 0.42, 0.22],
     },
     {
@@ -70,25 +70,25 @@ window.LumiFilmEngine = (function () {
       cn: "清透森系",
       badge: "400",
       accent: "#6db88b",
-      desc: "富士翠绿 · 微冷洋红暗部 · 通透",
+      desc: "富士翠绿 · 微青阴影 · 通透草木",
       isMono: false,
-      exposure: 0.06,
-      temp: -0.05,
-      tint: -0.06,
-      contrast: 1.02,
-      toe: 0.032,
-      shoulder: 0.95,
-      sat: 1.04,
+      exposure: 0.04,
+      temp: -0.04,
+      tint: -0.04,
+      contrast: 0.1,
+      toe: 0.01,
+      shoulder: 0.96,
+      sat: 1.05,
       matrix: [
-        0.96,  0.03,  0.01,
-       -0.03,  1.09, -0.02,
-       -0.02,  0.03,  1.01,
+        0.97,  0.02,  0.01,
+       -0.02,  1.07, -0.02,
+       -0.01,  0.02,  1.02,
       ],
-      shadowTint: [-0.015, 0.024, 0.018],
-      highlightTint: [-0.008, 0.015, 0.012],
-      grainMul: 0.92,
-      halationMul: 0.5,
-      halationColor: [1.0, 0.44, 0.24],
+      shadowTint: [-0.014, 0.016, 0.016],
+      highlightTint: [-0.004, 0.01, 0.004],
+      grainMul: 0.85,
+      halationMul: 0.45,
+      halationColor: [1.0, 0.4, 0.2],
     },
     {
       id: "fuji200",
@@ -96,25 +96,25 @@ window.LumiFilmEngine = (function () {
       cn: "日系清风",
       badge: "200",
       accent: "#88c2cf",
-      desc: "淡青天空 · 轻盈低反差 · 米白高光",
+      desc: "轻盈低反差 · 淡青天空 · 清亮米白",
       isMono: false,
-      exposure: 0.14,
-      temp: -0.07,
-      tint: -0.04,
-      contrast: 0.92,
-      toe: 0.052,
-      shoulder: 0.96,
-      sat: 0.94,
+      exposure: 0.1,
+      temp: -0.05,
+      tint: -0.03,
+      contrast: -0.06,
+      toe: 0.022,
+      shoulder: 0.97,
+      sat: 0.95,
       matrix: [
-        0.95,  0.02,  0.03,
-       -0.02,  1.05,  0.01,
-        0.01,  0.04,  1.04,
+        0.96,  0.02,  0.02,
+       -0.01,  1.04,  0.01,
+        0.01,  0.03,  1.03,
       ],
-      shadowTint: [-0.012, 0.026, 0.032],
-      highlightTint: [0.006, 0.012, -0.004],
-      grainMul: 0.68,
-      halationMul: 0.45,
-      halationColor: [1.0, 0.48, 0.3],
+      shadowTint: [-0.012, 0.018, 0.024],
+      highlightTint: [0.008, 0.01, 0.0],
+      grainMul: 0.62,
+      halationMul: 0.4,
+      halationColor: [1.0, 0.46, 0.28],
     },
     {
       id: "cine800t",
@@ -122,25 +122,25 @@ window.LumiFilmEngine = (function () {
       cn: "钨丝夜景",
       badge: "800T",
       accent: "#e35a42",
-      desc: "电影青蓝暗部 · 浓烈红边光晕 · 霓虹夜色",
+      desc: "冷调青蓝 · 霓虹红边光晕 · 电影夜色",
       isMono: false,
-      exposure: -0.04,
-      temp: -0.22,
-      tint: -0.03,
-      contrast: 1.12,
-      toe: 0.028,
-      shoulder: 0.92,
+      exposure: -0.02,
+      temp: -0.16,
+      tint: -0.02,
+      contrast: 0.18,
+      toe: 0.008,
+      shoulder: 0.95,
       sat: 1.06,
       matrix: [
-        1.04, -0.05, -0.02,
-       -0.04,  1.03,  0.04,
-       -0.03,  0.06,  1.12,
+        1.03, -0.03, -0.02,
+       -0.03,  1.02,  0.03,
+       -0.02,  0.05,  1.09,
       ],
-      shadowTint: [-0.03, 0.018, 0.055],
-      highlightTint: [0.04, -0.005, -0.02],
-      grainMul: 1.25,
-      halationMul: 1.85,
-      halationColor: [1.0, 0.16, 0.06],
+      shadowTint: [-0.028, 0.012, 0.042],
+      highlightTint: [0.028, 0.0, -0.016],
+      grainMul: 1.15,
+      halationMul: 1.9,
+      halationColor: [1.0, 0.14, 0.05],
     },
     {
       id: "vision250d",
@@ -148,24 +148,24 @@ window.LumiFilmEngine = (function () {
       cn: "日光电影",
       badge: "250D",
       accent: "#d69258",
-      desc: "柔和电影肩部 · 温润肤色 · 叙事层次",
+      desc: "细腻肩部 · 电影肤色 · 叙事层次",
       isMono: false,
       exposure: 0.02,
-      temp: 0.05,
-      tint: 0.01,
-      contrast: 1.04,
-      toe: 0.04,
+      temp: 0.04,
+      tint: 0.0,
+      contrast: 0.12,
+      toe: 0.012,
       shoulder: 0.96,
-      sat: 0.98,
+      sat: 1.0,
       matrix: [
-        1.04, -0.02, -0.02,
-        0.01,  1.02, -0.01,
-       -0.04,  0.02,  0.97,
+        1.03, -0.01, -0.02,
+        0.01,  1.01, -0.01,
+       -0.03,  0.01,  0.98,
       ],
-      shadowTint: [-0.018, 0.008, 0.016],
-      highlightTint: [0.035, 0.02, -0.02],
-      grainMul: 0.78,
-      halationMul: 0.9,
+      shadowTint: [-0.012, 0.006, 0.014],
+      highlightTint: [0.022, 0.012, -0.014],
+      grainMul: 0.72,
+      halationMul: 0.85,
       halationColor: [1.0, 0.28, 0.1],
     },
     {
@@ -174,25 +174,25 @@ window.LumiFilmEngine = (function () {
       cn: "浓郁风光",
       badge: "100",
       accent: "#cf684c",
-      desc: "高饱和锐利色彩 · 深邃晴空 · 浓烈红黄",
+      desc: "深邃晴空 · 浓郁暖红 · 锐利反差",
       isMono: false,
       exposure: -0.02,
-      temp: 0.04,
-      tint: 0.03,
-      contrast: 1.18,
-      toe: 0.018,
-      shoulder: 0.94,
-      sat: 1.26,
+      temp: 0.03,
+      tint: 0.02,
+      contrast: 0.24,
+      toe: 0.0,
+      shoulder: 0.96,
+      sat: 1.24,
       matrix: [
-        1.14, -0.08, -0.04,
-       -0.02,  1.08, -0.04,
-       -0.04, -0.02,  1.12,
+        1.1, -0.06, -0.03,
+       -0.02, 1.06, -0.03,
+       -0.03, -0.01, 1.08,
       ],
-      shadowTint: [-0.01, -0.004, 0.022],
-      highlightTint: [0.025, 0.01, -0.015],
-      grainMul: 0.45,
-      halationMul: 0.5,
-      halationColor: [1.0, 0.32, 0.12],
+      shadowTint: [-0.006, -0.002, 0.016],
+      highlightTint: [0.018, 0.006, -0.012],
+      grainMul: 0.42,
+      halationMul: 0.45,
+      halationColor: [1.0, 0.3, 0.12],
     },
     {
       id: "velvia50",
@@ -200,25 +200,25 @@ window.LumiFilmEngine = (function () {
       cn: "戏剧正片",
       badge: "50",
       accent: "#7b63c9",
-      desc: "高反差反转片 · 宝石蓝绿 · 晚霞利器",
+      desc: "极高反差 · 宝石蓝绿 · 晚霞利器",
       isMono: false,
-      exposure: -0.08,
+      exposure: -0.05,
       temp: -0.02,
-      tint: 0.06,
-      contrast: 1.24,
-      toe: 0.01,
-      shoulder: 0.92,
-      sat: 1.32,
+      tint: 0.04,
+      contrast: 0.32,
+      toe: 0.0,
+      shoulder: 0.95,
+      sat: 1.28,
       matrix: [
-        1.16, -0.09, -0.04,
-       -0.06,  1.14, -0.04,
-        0.02, -0.04,  1.14,
+        1.12, -0.07, -0.03,
+       -0.04,  1.1,  -0.03,
+        0.02, -0.03,  1.1,
       ],
-      shadowTint: [0.012, -0.008, 0.028],
-      highlightTint: [0.02, -0.008, 0.01],
+      shadowTint: [0.008, -0.006, 0.022],
+      highlightTint: [0.016, -0.006, 0.008],
       grainMul: 0.35,
-      halationMul: 0.35,
-      halationColor: [1.0, 0.25, 0.2],
+      halationMul: 0.32,
+      halationColor: [1.0, 0.24, 0.2],
     },
     {
       id: "provia100f",
@@ -226,24 +226,24 @@ window.LumiFilmEngine = (function () {
       cn: "纯净正片",
       badge: "100F",
       accent: "#6e9bd1",
-      desc: "准确克制还原 · 清冷干净 · 建筑扫街",
+      desc: "准确干净 · 清冷通透 · 建筑扫街",
       isMono: false,
       exposure: 0.0,
-      temp: -0.04,
+      temp: -0.03,
       tint: 0.0,
-      contrast: 1.1,
-      toe: 0.018,
-      shoulder: 0.96,
+      contrast: 0.14,
+      toe: 0.0,
+      shoulder: 0.97,
       sat: 1.04,
       matrix: [
-        1.01, -0.01,  0.0,
-       -0.01,  1.02,  0.0,
-        0.0,   0.01,  1.05,
+        1.01, -0.01, 0.0,
+       -0.01,  1.01, 0.0,
+        0.0,   0.01, 1.04,
       ],
-      shadowTint: [-0.008, 0.004, 0.018],
-      highlightTint: [0.0, 0.004, 0.01],
-      grainMul: 0.4,
-      halationMul: 0.3,
+      shadowTint: [-0.006, 0.002, 0.014],
+      highlightTint: [0.0, 0.002, 0.008],
+      grainMul: 0.38,
+      halationMul: 0.25,
       halationColor: [1.0, 0.4, 0.24],
     },
     {
@@ -252,20 +252,20 @@ window.LumiFilmEngine = (function () {
       cn: "经典银盐",
       badge: "BW",
       accent: "#c9c4bb",
-      desc: "硬朗 Tri-X 反差 · 厚实银盐颗粒 · 街头黑白",
+      desc: "深邃黑位 · 硬朗银盐 · 街头纪实",
       isMono: true,
-      exposure: 0.02,
+      exposure: 0.0,
       temp: 0.0,
       tint: 0.0,
-      contrast: 1.26,
-      toe: 0.022,
-      shoulder: 0.94,
+      contrast: 0.34,
+      toe: 0.004,
+      shoulder: 0.96,
       sat: 0.0,
       matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1],
       shadowTint: [0.0, 0.0, 0.0],
-      highlightTint: [0.01, 0.008, 0.0],
-      grainMul: 1.35,
-      halationMul: 0.55,
+      highlightTint: [0.01, 0.006, 0.0],
+      grainMul: 1.25,
+      halationMul: 0.5,
       halationColor: [1.0, 0.96, 0.88],
     },
     {
@@ -274,20 +274,20 @@ window.LumiFilmEngine = (function () {
       cn: "柔灰纪实",
       badge: "BW",
       accent: "#9e9c96",
-      desc: "丰富中间调 · 温润灰阶 · 人文肖像",
+      desc: "丰富灰阶 · 温和耐看 · 人文肖像",
       isMono: true,
-      exposure: 0.06,
+      exposure: 0.04,
       temp: 0.0,
       tint: 0.0,
-      contrast: 1.05,
-      toe: 0.048,
-      shoulder: 0.96,
+      contrast: 0.14,
+      toe: 0.024,
+      shoulder: 0.97,
       sat: 0.0,
       matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-      shadowTint: [0.006, 0.004, 0.0],
+      shadowTint: [0.004, 0.002, 0.0],
       highlightTint: [0.012, 0.008, 0.0],
-      grainMul: 1.08,
-      halationMul: 0.4,
+      grainMul: 1.0,
+      halationMul: 0.38,
       halationColor: [1.0, 0.95, 0.86],
     },
     {
@@ -296,59 +296,59 @@ window.LumiFilmEngine = (function () {
       cn: "旧时暖棕",
       badge: "EXP",
       accent: "#b88255",
-      desc: "过期底片味 · 哑光褪黑位 · 怀旧茶调",
+      desc: "轻柔褪色 · 暖茶高光 · 怀旧胶片",
       isMono: false,
-      exposure: 0.05,
-      temp: 0.24,
-      tint: 0.05,
-      contrast: 0.92,
-      toe: 0.072,
-      shoulder: 0.9,
-      sat: 0.76,
+      exposure: 0.03,
+      temp: 0.14,
+      tint: 0.02,
+      contrast: 0.06,
+      toe: 0.042,
+      shoulder: 0.94,
+      sat: 0.84,
       matrix: [
-        1.08,  0.04, -0.04,
-        0.04,  0.96, -0.04,
-       -0.06,  0.02,  0.82,
+        1.05,  0.02, -0.02,
+        0.02,  0.98, -0.02,
+       -0.04,  0.01,  0.9,
       ],
-      shadowTint: [0.032, 0.018, -0.005],
-      highlightTint: [0.06, 0.035, -0.035],
-      grainMul: 1.28,
-      halationMul: 0.95,
-      halationColor: [1.0, 0.45, 0.16],
+      shadowTint: [0.022, 0.012, -0.008],
+      highlightTint: [0.038, 0.02, -0.024],
+      grainMul: 1.15,
+      halationMul: 0.78,
+      halationColor: [1.0, 0.42, 0.16],
     },
   ];
 
-  /* 3 种扫描仪 / 暗房相纸预设 */
+  /* 3 种扫描仪 / 暗房相纸预设（极轻柔微调，不再拉灰暗部！） */
   const SCANNERS = [
     {
       id: "noritsu",
       name: "Noritsu HS-1800",
-      cn: "诺日士 · 通透暖润",
-      contrast: 1.02,
+      cn: "诺日士 · 通透清晰",
+      contrast: 0.04,
       lift: 0.0,
-      shadowTint: [0.008, 0.002, -0.004],
-      highlightTint: [0.015, 0.008, -0.006],
+      shadowTint: [0.0, 0.0, 0.0],
+      highlightTint: [0.01, 0.005, -0.005],
       sat: 1.03,
     },
     {
       id: "frontier",
       name: "Frontier SP-3000",
-      cn: "富士 SP · 青奶油感",
-      contrast: 1.0,
-      lift: 0.012,
-      shadowTint: [-0.014, 0.018, 0.014],
-      highlightTint: [0.008, 0.01, -0.004],
-      sat: 0.98,
+      cn: "富士 SP · 清爽微青",
+      contrast: 0.0,
+      lift: 0.01,
+      shadowTint: [-0.01, 0.012, 0.012],
+      highlightTint: [0.004, 0.008, -0.002],
+      sat: 0.99,
     },
     {
       id: "darkroom",
       name: "Darkroom Print",
-      cn: "暗房放大相纸 · 厚重柔润",
-      contrast: 1.08,
-      lift: 0.018,
-      shadowTint: [0.006, 0.0, 0.008],
-      highlightTint: [0.02, 0.012, -0.01],
-      sat: 0.95,
+      cn: "暗房相纸 · 深厚层次",
+      contrast: 0.1,
+      lift: 0.006,
+      shadowTint: [0.004, 0.0, 0.008],
+      highlightTint: [0.014, 0.008, -0.008],
+      sat: 0.97,
     },
   ];
 
@@ -361,13 +361,13 @@ window.LumiFilmEngine = (function () {
     tint: 0.0,
     highlights: 0.0,
     shadows: 0.0,
-    grain: 0.35,
-    halation: 0.35,
-    vignette: 0.18,
+    grain: 0.2,
+    halation: 0.18,
+    vignette: 0.12,
     fade: 0.0,
     dateStamp: false,
-    frame: "none", // "none" | "thin" | "polaroid"
-    ratio: "3:4", // "3:4" | "4:3" | "1:1" | "2:3" | "16:9"
+    frame: "none",
+    ratio: "auto", // "auto" 保留原图画幅 | "3:4" | "4:3" | "1:1" | "2:3" | "16:9"
   };
 
   function getStock(id) {
@@ -377,7 +377,6 @@ window.LumiFilmEngine = (function () {
     return SCANNERS.find((s) => s.id === id) || SCANNERS[0];
   }
 
-  /* GLSL Shaders（WebGL2/WebGL1 兼容，纯数学物理感胶片着色器） */
   const VERT_SRC = `
     attribute vec2 a_pos;
     attribute vec2 a_uv;
@@ -395,7 +394,7 @@ window.LumiFilmEngine = (function () {
 
     uniform sampler2D u_tex;
     uniform vec2 u_res;
-    uniform vec4 u_crop; // x, y, w, h in UV space
+    uniform vec4 u_crop;
     uniform float u_time;
     uniform float u_intensity;
     uniform float u_exposure;
@@ -429,7 +428,6 @@ window.LumiFilmEngine = (function () {
       return pow(max(c, 0.0), vec3(1.0 / 2.2));
     }
 
-    // 有机双频银盐颗粒噪声
     float hash(vec2 p) {
       p = fract(p * vec2(123.34, 456.21));
       p += dot(p, p + 45.32);
@@ -439,31 +437,19 @@ window.LumiFilmEngine = (function () {
     float organicGrain(vec2 uv, float seed) {
       vec2 px = uv * u_res;
       float fine = hash(floor(px) + seed * 17.3);
-      float med = hash(floor(px * 0.55) + seed * 31.7);
-      return (fine * 0.62 + med * 0.38) - 0.5;
+      float med = hash(floor(px * 0.58) + seed * 31.7);
+      return (fine * 0.68 + med * 0.32) - 0.5;
     }
 
     vec2 mapUv(vec2 uv) {
       return u_crop.xy + uv * u_crop.zw;
     }
 
-    // H&D 特征 S 曲线（模拟负片趾部 / 线性段 / 肩部高光压缩）
-    vec3 hdCurve(vec3 x, float contrast, float toe, float shoulder) {
-      vec3 c = clamp(x, 0.0, 4.0);
-      // 柔和肩部滚落（类似真实胶片不轻易死白）
-      c = (c * shoulder) / (c * 0.35 + shoulder * 0.68 + 0.0001);
-      // 对数对比度 pivot 0.36
-      vec3 s = (c - 0.36) * contrast + 0.36;
-      // 温和趾部抬升
-      s = mix(vec3(toe), s, smoothstep(0.0, 0.25, max(c, 0.0)));
-      return clamp(s, 0.0, 1.0);
-    }
-
-    // 高光暖红 Halation 散射（模拟强光穿透乳剂在片基背面反射回染红层）
+    // 真实高光 Halation：仅对非常明亮的灯管/霓虹/太阳等高光生效，绝不污染白天树叶
     vec3 sampleHalation(vec2 uv, float amount) {
       if (amount <= 0.001) return vec3(0.0);
       vec2 texel = 1.0 / max(u_res, vec2(320.0));
-      float r = mix(4.0, 12.0, clamp(amount, 0.0, 1.0));
+      float r = mix(3.0, 9.5, clamp(amount * 0.6, 0.0, 1.0));
       vec3 acc = vec3(0.0);
       float total = 0.0;
       for (int i = 0; i < 8; i++) {
@@ -471,13 +457,26 @@ window.LumiFilmEngine = (function () {
         vec2 dir = vec2(cos(ang), sin(ang));
         vec3 s1 = srgbToLinear(texture2D(u_tex, clamp(uv + dir * texel * r * 0.55, 0.0, 1.0)).rgb);
         vec3 s2 = srgbToLinear(texture2D(u_tex, clamp(uv + dir * texel * r * 1.15, 0.0, 1.0)).rgb);
-        float w1 = smoothstep(0.62, 1.05, luma(s1));
-        float w2 = smoothstep(0.66, 1.08, luma(s2)) * 0.65;
+        float w1 = smoothstep(0.82, 1.02, luma(s1));
+        float w2 = smoothstep(0.86, 1.04, luma(s2)) * 0.55;
         acc += s1 * w1 + s2 * w2;
-        total += 1.65;
+        total += 1.55;
       }
       float glow = luma(acc / max(total, 1.0));
-      return u_halationColor * glow * amount * 0.85;
+      return u_halationColor * glow * amount * 0.55;
+    }
+
+    // 感知空间胶片 S 曲线（保护纯净深黑，中调自然立体，高光柔顺滚落）
+    vec3 filmCurve(vec3 x, float contrastAmt, float toeSrgb, float shoulder) {
+      vec3 c = clamp(x, 0.0, 1.0);
+      // 正弦型温和 S 曲线：k > 0 增加反差，k < 0 柔化反差
+      vec3 s = c - (contrastAmt * 0.14) * sin(c * 6.2831853);
+      // 柔和肩部滚落（避免天空/云层死白生硬）
+      s = mix(s, s * shoulder + (1.0 - shoulder) * 0.96, smoothstep(0.72, 1.0, c));
+      // 极轻柔趾部抬黑位（纯感知空间，0.008 只抬 2/255，告别发灰脏雾！）
+      float lift = clamp(toeSrgb, 0.0, 0.12);
+      s = lift + s * (1.0 - lift);
+      return clamp(s, 0.0, 1.0);
     }
 
     void main() {
@@ -485,71 +484,70 @@ window.LumiFilmEngine = (function () {
       vec3 origSrgb = texture2D(u_tex, clamp(srcUv, 0.0, 1.0)).rgb;
       vec3 lin = srgbToLinear(origSrgb);
 
-      // 1. 曝光 EV（线性光空间乘 2^EV，接近光学光圈）
+      // 1. 光学曝光 EV（线性空间）
       lin *= exp2(u_exposure);
 
-      // 2. 白平衡（色温 / 色调）
+      // 2. 温和白平衡（线性空间）
       vec3 wb = vec3(
-        1.0 + u_temp * 0.34 + u_tint * 0.08,
-        1.0 - u_tint * 0.22,
-        1.0 - u_temp * 0.34 + u_tint * 0.08
+        1.0 + u_temp * 0.24 + u_tint * 0.06,
+        1.0 - u_tint * 0.16,
+        1.0 - u_temp * 0.24 + u_tint * 0.06
       );
-      lin *= max(wb, vec3(0.2));
+      lin *= max(wb, vec3(0.35));
 
       // 3. 高光/暗部恢复
       float Y0 = luma(lin);
-      float shMask = 1.0 - smoothstep(0.0, 0.38, Y0);
-      float hiMask = smoothstep(0.45, 1.2, Y0);
-      lin *= 1.0 + u_shadows * shMask * 0.65 + u_highlights * hiMask * 0.5;
+      float shMask = 1.0 - smoothstep(0.0, 0.3, Y0);
+      float hiMask = smoothstep(0.38, 1.0, Y0);
+      lin *= 1.0 + u_shadows * shMask * 0.6 + u_highlights * hiMask * 0.45;
 
-      // 4. Halation 辉光（在显影前叠加红层散射）
+      // 4. 高光红边 Halation 散射
       lin += sampleHalation(srcUv, u_halation);
 
-      // 5. 胶片染料串扰矩阵（DIR 层间效应）
-      vec3 filmed = u_isMono > 0.5
+      // 5. 胶片染料色彩矩阵（DIR 层间效应）
+      vec3 filmedLin = u_isMono > 0.5
         ? vec3(dot(lin, vec3(0.299, 0.587, 0.114)))
         : max(u_matrix * lin, vec3(0.0));
 
-      // 6. H&D 特征 S 曲线
-      filmed = hdCurve(filmed, u_contrast, u_toe + u_fade * 0.06, u_shoulder);
+      // 6. 转回感知 sRGB 空间再做曲线与分离色调（避免线性抬灰！）
+      vec3 filmed = linearToSrgb(clamp(filmedLin, 0.0, 1.0));
+      filmed = filmCurve(filmed, u_contrast, u_toe + u_fade * 0.08, u_shoulder);
 
-      // 7. 暗部/高光色偏（模拟负片+相纸响应）
+      // 7. 钟形遮罩分离色调：让最深纯黑保持干净深邃，仅在中暗部与高光轻吻色偏
       float Y1 = luma(filmed);
-      float shW = pow(1.0 - Y1, 1.8);
-      float hiW = pow(Y1, 1.6);
-      filmed += u_shadowTint * shW + u_highlightTint * hiW;
+      float shBell = smoothstep(0.03, 0.22, Y1) * (1.0 - smoothstep(0.28, 0.6, Y1));
+      float hiBell = smoothstep(0.42, 0.92, Y1);
+      filmed += u_shadowTint * shBell + u_highlightTint * hiBell;
 
-      // 8. 饱和度（黑白片保持纯净单色，仅保留微弱暖银盐色偏）
+      // 8. 饱和度
+      float gY = luma(filmed);
       if (u_isMono > 0.5) {
-        float gY = luma(filmed);
-        filmed = vec3(gY) + u_highlightTint * hiW * 0.8 + u_shadowTint * shW * 0.8;
+        filmed = vec3(gY) + u_highlightTint * hiBell * 0.65 + u_shadowTint * shBell * 0.65;
       } else {
-        float gY = luma(filmed);
         filmed = mix(vec3(gY), filmed, u_sat);
       }
 
-      vec3 srgbFilm = linearToSrgb(clamp(filmed, 0.0, 1.0));
+      vec3 outCol = clamp(filmed, 0.0, 1.0);
 
-      // 9. 密度空间有机颗粒（中灰最强，死黑与高光柔和收敛）
+      // 9. 细腻密度响应有机银盐颗粒
       if (u_grain > 0.001) {
-        float gEnv = 4.0 * Y1 * (1.0 - Y1);
-        gEnv = mix(0.28, 1.0, clamp(gEnv, 0.0, 1.0));
+        float gEnv = mix(0.22, 1.0, clamp(4.0 * Y1 * (1.0 - Y1), 0.0, 1.0));
         float nR = organicGrain(v_uv, u_time);
         float nG = u_isMono > 0.5 ? nR : organicGrain(v_uv + 0.17, u_time + 1.3);
         float nB = u_isMono > 0.5 ? nR : organicGrain(v_uv + 0.31, u_time + 2.7);
-        vec3 grainVec = mix(vec3(nR), vec3(nR, nG, nB), u_isMono > 0.5 ? 0.0 : 0.45);
-        srgbFilm += grainVec * u_grain * 0.14 * gEnv;
+        vec3 grainVec = mix(vec3(nR), vec3(nR, nG, nB), u_isMono > 0.5 ? 0.0 : 0.32);
+        outCol += grainVec * u_grain * 0.075 * gEnv;
       }
 
-      // 10. 轻微光学暗角
+      // 10. 极轻光学暗角
       if (u_vignette > 0.001) {
         vec2 dv = v_uv - 0.5;
-        float dist = dot(dv, dv) * 2.15;
-        float vig = 1.0 - clamp(dist, 0.0, 1.0) * u_vignette * 0.58;
-        srgbFilm *= vig;
+        float dist = dot(dv, dv) * 2.0;
+        float vig = 1.0 - clamp(dist, 0.0, 1.0) * u_vignette * 0.42;
+        outCol *= vig;
       }
 
-      vec3 finalCol = mix(origSrgb, clamp(srgbFilm, 0.0, 1.0), clamp(u_intensity, 0.0, 1.0));
+      vec3 finalCol = mix(origSrgb, clamp(outCol, 0.0, 1.0), clamp(u_intensity, 0.0, 1.0));
       gl_FragColor = vec4(clamp(finalCol, 0.0, 1.0), 1.0);
     }
   `;
@@ -584,18 +582,10 @@ window.LumiFilmEngine = (function () {
 
     const posBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-      gl.STATIC_DRAW
-    );
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
     const uvBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0]),
-      gl.STATIC_DRAW
-    );
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0]), gl.STATIC_DRAW);
 
     const aPos = gl.getAttribLocation(prog, "a_pos");
     const aUv = gl.getAttribLocation(prog, "a_uv");
@@ -662,13 +652,12 @@ window.LumiFilmEngine = (function () {
       gl.uniform1f(u.u_tint, st.tint + r.tint);
       gl.uniform1f(u.u_highlights, r.highlights);
       gl.uniform1f(u.u_shadows, r.shadows);
-      gl.uniform1f(u.u_contrast, st.contrast * sc.contrast);
+      gl.uniform1f(u.u_contrast, st.contrast + sc.contrast);
       gl.uniform1f(u.u_toe, st.toe + sc.lift);
       gl.uniform1f(u.u_shoulder, st.shoulder);
       gl.uniform1f(u.u_sat, st.sat * sc.sat);
       gl.uniform1f(u.u_isMono, st.isMono ? 1.0 : 0.0);
 
-      // WebGL mat3 is column-major, transpose our row-major array
       const m = st.matrix;
       gl.uniformMatrix3fv(
         u.u_matrix,
@@ -710,9 +699,10 @@ window.LumiFilmEngine = (function () {
     return { render, dispose, gl };
   }
 
-  function ratioValue(ratioStr) {
+  function ratioValue(ratioStr, srcW = 3, srcH = 4) {
+    if (ratioStr === "auto") return Math.max(0.4, Math.min(2.4, srcW / Math.max(1, srcH)));
     const map = { "3:4": 3 / 4, "4:3": 4 / 3, "1:1": 1, "2:3": 2 / 3, "16:9": 16 / 9 };
-    return map[ratioStr] || 3 / 4;
+    return map[ratioStr] || (srcW / Math.max(1, srcH));
   }
 
   function formatQuartzDate(ts) {
@@ -723,11 +713,10 @@ window.LumiFilmEngine = (function () {
     return `'${yy} ${mm} ${dd}`;
   }
 
-  /* 满血安全导出（iOS Safari 单边 <= 4096px 防爆显存，叠加复古日期戳与相框） */
   function renderToCanvas(source, srcW, srcH, recipe, opts = {}) {
     const r = { ...DEFAULT_RECIPE, ...(recipe || {}) };
-    const ratio = ratioValue(r.ratio);
-    const maxEdge = opts.maxEdge || 3200;
+    const ratio = ratioValue(r.ratio, srcW, srcH);
+    const maxEdge = opts.maxEdge || 3600;
 
     let outW, outH;
     if (srcW / Math.max(1, srcH) > ratio) {
@@ -760,16 +749,15 @@ window.LumiFilmEngine = (function () {
       c2.drawImage(source, 0, 0, outW, outH);
     }
 
-    // 合成复古橙色石英日期戳
     if (r.dateStamp) {
       const ctx = glCanvas.getContext("2d");
-      const fontSize = Math.max(22, Math.round(outW * 0.036));
+      const fontSize = Math.max(22, Math.round(outW * 0.032));
       ctx.save();
       ctx.font = `700 ${fontSize}px "Courier New", ui-monospace, monospace`;
       ctx.textAlign = "right";
       ctx.textBaseline = "bottom";
       const txt = opts.dateText || formatQuartzDate(opts.createdAt);
-      const px = Math.round(outW * 0.935);
+      const px = Math.round(outW * 0.94);
       const py = Math.round(outH * 0.945);
       ctx.shadowColor = "rgba(255, 92, 18, 0.85)";
       ctx.shadowBlur = Math.round(fontSize * 0.35);
@@ -781,7 +769,6 @@ window.LumiFilmEngine = (function () {
       ctx.restore();
     }
 
-    // 相框合成（无 / 极简暗房细白边 / 拍立得暖白留白）
     if (r.frame === "thin" || r.frame === "polaroid") {
       const padSide = Math.round(outW * (r.frame === "polaroid" ? 0.055 : 0.028));
       const padTop = padSide;
@@ -795,7 +782,7 @@ window.LumiFilmEngine = (function () {
       fctx.drawImage(glCanvas, padSide, padTop);
       if (r.frame === "polaroid") {
         const st = getStock(r.stock);
-        const capSize = Math.max(20, Math.round(outW * 0.032));
+        const capSize = Math.max(20, Math.round(outW * 0.03));
         fctx.fillStyle = "#5c534a";
         fctx.font = `600 ${capSize}px "STZhongsong", "Songti SC", Georgia, serif`;
         fctx.textAlign = "left";
